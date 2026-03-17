@@ -2,3 +2,10 @@ andy8744
 gpiosenka
 mxiidd
 .checksums
+
+# venv:
+__pycache__
+bin*
+include
+pyvenv.cfg
+lib*

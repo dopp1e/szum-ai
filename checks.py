@@ -83,4 +83,6 @@ def checkFolders():
     cur = check_current_checksums()
     if not cur:
         print("checksums not matching, aborting...")
-    return False
+        return False
+    print("Checksums refreshed and verified, proceeding")
+    return True

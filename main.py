@@ -1,14 +1,11 @@
 import checks
 import generation
-
 import argparse
 import random
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(
-        description="Generate 416x416 card dataset with strict source filtering"
-    )
+    parser = argparse.ArgumentParser()
     parser.add_argument(
         "--pilot",
         action="store_true",
@@ -77,6 +74,9 @@ def main():
     if not bgs:
         print("No valid backgrounds found in ./img/bg")
         return
+    
+    print("Preparing metadata...")
+    generation.plot_andy_dataset_distribution()
 
     print("Preparing strict-filtered source cards...")
     allowlist_path = None if args.skip_manual_allowlist else args.allowlist_path
@@ -98,15 +98,20 @@ def main():
     prefix = "pilot_" if args.pilot else "run_"
 
     print(f"Generating {target_count} images...")
-    generated = generation.generate_dataset(
-        cards,
-        bgs,
-        image_count=target_count,
-        file_name_prefix=prefix,
-        save_overlays=args.pilot,
-        min_visibility=args.min_visibility,
-        corner_mode=args.corner_mode,
-    )
+    try:
+        generated = generation.generate_dataset(
+            cards,
+            bgs,
+            image_count=target_count,
+            file_name_prefix=prefix,
+            save_overlays=args.pilot,
+            min_visibility=args.min_visibility,
+            corner_mode=args.corner_mode,
+        )
+    except ValueError as e:
+        print(str(e))
+        print("Try relaxing filters or approving more sources in the manual allowlist.")
+        return
     print(f"Done. Generated {generated} images in {generation.generated_dataset_path}")
     print(f"Metadata and overlays are in {generation.generated_metadata_path}")
 

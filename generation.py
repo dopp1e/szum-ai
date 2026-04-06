@@ -297,116 +297,6 @@ def _corner_rois_all(width: int, height: int):
     }
 
 
-def _quality_metrics_for_patch(gray_patch: MatLike):
-    if gray_patch.size == 0:
-        return {
-            "lap": 0.0,
-            "std": 0.0,
-            "edge_ratio": 0.0,
-            "fg_ratio": 0.0,
-        }
-
-    # laplacian variance: quick blur proxy, low means patch is likely blurry.
-    lap = float(cv2.Laplacian(gray_patch, cv2.CV_64F).var())
-    # std dev: rough local contrast estimate.
-    std = float(np.std(gray_patch))
-
-    # canny density: how many edge pixels we get in this roi.
-    edges = cv2.Canny(gray_patch, 60, 180)
-    edge_ratio = float(np.count_nonzero(edges) / edges.size)
-
-    # otsu + binary-inv gives a crude foreground mask for rank/suit ink.
-    _, th = cv2.threshold(gray_patch, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-    # foreground ratio helps catch missing symbols or overly noisy patches.
-    fg_ratio = float(np.count_nonzero(th) / th.size)
-    return {
-        "lap": lap,
-        "std": std,
-        "edge_ratio": edge_ratio,
-        "fg_ratio": fg_ratio,
-    }
-
-
-def evaluate_card_image_quality(card_img: MatLike):
-    h, w = card_img.shape[:2]
-    reasons: list[str] = []
-    if w < strict_quality_thresholds["min_w"] or h < strict_quality_thresholds["min_h"]:
-        reasons.append("too_small")
-
-    gray = cv2.cvtColor(card_img, cv2.COLOR_BGR2GRAY)
-    rois = _corner_rois(w, h)
-    patch_stats: dict[str, dict[str, float]] = {}
-
-    for corner_name, (x1, y1, x2, y2) in rois.items():
-        patch = gray[y1:y2, x1:x2]
-        stats = _quality_metrics_for_patch(patch)
-        patch_stats[corner_name] = stats
-
-        if stats["lap"] < strict_quality_thresholds["min_laplacian"]:
-            reasons.append(f"{corner_name}_blur")
-        if stats["std"] < strict_quality_thresholds["min_std"]:
-            reasons.append(f"{corner_name}_low_contrast")
-        if stats["edge_ratio"] < strict_quality_thresholds["min_edge_ratio"]:
-            reasons.append(f"{corner_name}_weak_edges")
-        if stats["edge_ratio"] > strict_quality_thresholds["max_edge_ratio"]:
-            reasons.append(f"{corner_name}_too_noisy")
-        if stats["fg_ratio"] < strict_quality_thresholds["min_fg_ratio"]:
-            reasons.append(f"{corner_name}_missing_fg")
-        if stats["fg_ratio"] > strict_quality_thresholds["max_fg_ratio"]:
-            reasons.append(f"{corner_name}_messy_fg")
-
-    accepted = len(reasons) == 0
-    return accepted, patch_stats, reasons
-
-
-def filter_card_paths_strict(card_paths: list[list[str]], file_name_prefix: str = ""):
-    filtered: list[list[str]] = []
-    summary: list[dict[str, Any]] = []
-
-    for class_idx, paths in enumerate(card_paths):
-        class_accepted: list[str] = []
-        class_reject_reasons: dict[str, int] = {}
-        for path in paths:
-            card_img = cv2.imread(path)
-            if card_img is None:
-                class_reject_reasons["load_failed"] = (
-                    class_reject_reasons.get("load_failed", 0) + 1
-                )
-                continue
-
-            accepted, _, reasons = evaluate_card_image_quality(card_img)
-            if accepted:
-                class_accepted.append(path)
-                continue
-
-            for reason in reasons:
-                class_reject_reasons[reason] = class_reject_reasons.get(reason, 0) + 1
-
-        filtered.append(class_accepted)
-        summary.append(
-            {
-                "card_idx": class_idx,
-                "card_name": card_names[class_idx],
-                "before": len(paths),
-                "after": len(class_accepted),
-                "reasons": class_reject_reasons,
-            }
-        )
-
-    make_dirs(generated_metadata_path)
-    report_path = (
-        Path(generated_metadata_path) / f"{file_name_prefix}strict_filter_report.json"
-    )
-    with open(report_path, "w", encoding="utf-8") as f:
-        json.dump(summary, f, indent=2)
-
-    return filtered, summary
-
-
-def _canonical_source_path(path: str):
-    return Path(path).resolve().as_posix()
-
-
 def _normalize_allowlist_token(path: str):
     token = path.strip().replace("\\", "/")
     while token.startswith("./"):
@@ -641,7 +531,7 @@ def plot_card_counts(card_paths: list[list[str]], file_name_prefix: str = ""):
     indices = [i * (bar_width + spacing) for i in range(len(counts))]
     plt.figure(figsize=(max(12, len(counts) / 2.5), 6))
     bars = plt.bar(indices, counts, width=bar_width)
-    plt.xticks(indices, [card_names[i] for i in cards_in_order], rotation=90)
+    plt.xticks(indices, card_names, rotation=90)
     plt.xlabel("Card")
     plt.ylabel("Count")
     plt.title("Number of source card images available")
@@ -708,6 +598,9 @@ def string_to_image_data(s: str):
 
     chosen_cards: list[int] = []
     rectangles: list[tuple[float, float, float, float]] = []
+    chosen_images: list[int] = []
+    background = -1
+    card_type = -1
     if len(parts) >= 1:
         lines = parts[0].strip().split("\n")
         for line in lines:
@@ -727,8 +620,14 @@ def string_to_image_data(s: str):
                     float(center_y) * image_height + float(height) * image_height / 2,
                 )
             )
+    
+    if len(parts) >= 2:
+        second_part_lines = parts[1].strip().split("\n")
+        chosen_images = [int(x) for x in second_part_lines[0].strip().split(" ") if x.strip().isdigit()]
+        background = int(second_part_lines[1].strip()) if len(second_part_lines) > 1 and second_part_lines[1].strip().isdigit() else -1
+        card_type = int(second_part_lines[2].strip()) if len(second_part_lines) > 2 and second_part_lines[2].strip().isdigit() else -1
 
-    return chosen_cards, rectangles
+    return chosen_cards, rectangles, chosen_images, background, card_type
 
 
 def _fallback_corner_box(card_w: int, card_h: int, corner: str):
@@ -1167,33 +1066,14 @@ def generate_dataset(
     return generated
 
 
-def strict_prepare_card_paths(file_name_prefix: str = ""):
-    source = count_gen_cards()
-    plot_card_counts(source, f"{file_name_prefix}raw_")
-    filtered, summary = filter_card_paths_strict(
-        source, file_name_prefix=file_name_prefix
-    )
-    plot_card_counts(filtered, f"{file_name_prefix}strict_")
-    _save_filter_summary_plot(summary, file_name_prefix=file_name_prefix)
-    return filtered
-
-
 def prepare_card_paths(
     file_name_prefix: str = "",
-    use_strict_filter: bool = True,
     manual_allowlist_path: str | None = manual_allowlist_default_path,
 ):
     source = count_gen_cards()
     plot_card_counts(source, f"{file_name_prefix}raw_")
 
     current = source
-    if use_strict_filter:
-        strict_filtered, strict_summary = filter_card_paths_strict(
-            current, file_name_prefix=file_name_prefix
-        )
-        plot_card_counts(strict_filtered, f"{file_name_prefix}strict_")
-        _save_filter_summary_plot(strict_summary, file_name_prefix=file_name_prefix)
-        current = strict_filtered
 
     if manual_allowlist_path:
         manual_filtered, manual_summary = filter_card_paths_manual_allowlist(
@@ -1212,7 +1092,7 @@ def prepare_card_paths(
 
 def annotate_img(img: MatLike, details: str):
     annotated = img.copy()
-    cards, rects = string_to_image_data(details)
+    cards, rects, _, _, _ = string_to_image_data(details)
     for i in range(len(cards)):
         x1, y1, x2, y2 = rects[i]
         cv2.rectangle(annotated, (int(x1), int(y1)), (int(x2), int(y2)), (0, 255, 0), 2)
@@ -1241,7 +1121,7 @@ def gather_generated_metadata(path: str, split_dir_structure: bool) -> list[Imag
         label_path = f"{actual_path}/{label}"
         with open(label_path, "r", encoding="utf-8") as f:
             details = f.read()
-            cards, rects = string_to_image_data(details)
+            cards, rects, _, _, _ = string_to_image_data(details)
             results.append(ImageData(cards, rects))
 
     return results

@@ -54,7 +54,7 @@ def parse_args():
     parser.add_argument(
         "--skip-manual-allowlist",
         action="store_true",
-        help="Disable manual allowlist filtering and use all strict-filtered images.",
+        help="Disable manual allowlist filtering and use all images.",
     )
     return parser.parse_args()
 
@@ -78,11 +78,10 @@ def main():
     print("Preparing metadata...")
     generation.plot_andy_dataset_distribution()
 
-    print("Preparing strict-filtered source cards...")
+    print("Preparing source cards...")
     allowlist_path = None if args.skip_manual_allowlist else args.allowlist_path
     cards = generation.prepare_card_paths(
         file_name_prefix="pilot_" if args.pilot else "",
-        use_strict_filter=True,
         manual_allowlist_path=allowlist_path,
     )
     if any(len(paths) == 0 for paths in cards):

@@ -645,6 +645,17 @@ def _fallback_corner_box(card_w: int, card_h: int, corner: str):
     return (x1, y1, x2, y2)
 
 
+def _adaptive_corner_names(card_img: MatLike):
+    card_h, card_w = card_img.shape[:2]
+    rois = _corner_rois_all(card_w, card_h)
+    gray = cv2.cvtColor(card_img, cv2.COLOR_BGR2GRAY)
+    chosen: list[str] = []
+
+    for corner_name, _ in rois.items():
+        chosen.append(corner_name)
+    return chosen
+
+
 def _extract_corner_box(card_img: MatLike, corner: str, allow_fallback: bool = True):
     card_h, card_w = card_img.shape[:2]
     rois = _corner_rois_all(card_w, card_h)
@@ -697,25 +708,6 @@ def _extract_corner_box(card_img: MatLike, corner: str, allow_fallback: bool = T
     return (rx1 + x1, ry1 + y1, rx1 + x2, ry1 + y2)
 
 
-def _adaptive_corner_names(card_img: MatLike):
-    card_h, card_w = card_img.shape[:2]
-    rois = _corner_rois_all(card_w, card_h)
-    gray = cv2.cvtColor(card_img, cv2.COLOR_BGR2GRAY)
-    chosen: list[str] = []
-
-    for corner_name, (x1, y1, x2, y2) in rois.items():
-        patch = gray[y1:y2, x1:x2]
-        stats = _quality_metrics_for_patch(patch)
-        if stats["fg_ratio"] < 0.015:
-            continue
-        if stats["edge_ratio"] < 0.008:
-            continue
-        if stats["std"] < 12.0:
-            continue
-        chosen.append(corner_name)
-    return chosen
-
-
 def _transform_points(rot_mat: MatLike, points: MatLike):
     points_h = np.hstack(
         [points.astype(np.float32), np.ones((points.shape[0], 1), dtype=np.float32)]
@@ -763,7 +755,7 @@ def generate_card_image(
     bg_to_use = random.randint(0, len(backgrounds) - 1)
     bg_img = backgrounds[bg_to_use]
     bg_h, bg_w = bg_img.shape[:2]
-    # Select a random 416x416 crop from the background
+    # select a random 416x416 crop from the background
     if bg_w < out_size or bg_h < out_size:
         raise ValueError("Background too small for 416x416 crop")
     x0 = random.randint(0, bg_w - out_size)
@@ -774,7 +766,7 @@ def generate_card_image(
     attempts = 0
     max_attempts = 1000
 
-    # Pick a random card size (aspect ratio) for all cards in this image
+    # pick a random card size (aspect ratio) for all cards in this image
     card_type = random.randint(0, len(card_sizes) - 1)
     scale_w, scale_h = card_sizes[card_type]
     px_per_mm = 11.81
@@ -804,7 +796,7 @@ def generate_card_image(
         if card_img is None:
             continue
 
-        # Stretch card to the chosen aspect ratio and size
+        # stretch card to the chosen aspect ratio and size
         if target_w < 1 or target_h < 1:
             continue
 
@@ -813,7 +805,7 @@ def generate_card_image(
         )
         card_h, card_w = card_img.shape[:2]
 
-        # Further scale so that the largest dimension is between 10% and 50% of out_size
+        # further scale so that the largest dimension is between 10% and 50% of out_size
         largest_dim = max(card_w, card_h)
         min_dim = int(out_size * min_card_frac)
         max_dim = int(out_size * max_card_frac)
@@ -897,7 +889,7 @@ def generate_card_image(
             rotated_mask
         )
 
-        # pick corner bboxes from cache when available, otherwise extract on the fly.
+        # pick corner bboxes from cache when available, otherwise extract on the fly
         if source_entry is not None:
             corners_norm = source_entry["corners_norm"]
             corners_to_try = list(corners_norm.keys())
@@ -1016,6 +1008,32 @@ def generate_card_image(
     return out_img, details
 
 
+def save_corner_cache_visualization(cache: list[list[SourceCacheEntry]], file_name_prefix: str = ""):
+    for class_cache in cache:
+        for entry in class_cache:
+            img = cv2.imread(entry["path"])
+            if img is None:
+                continue
+            h, w = img.shape[:2]
+            for corner_name, norm_box in entry["corners_norm"].items():
+                x1, y1, x2, y2 = _normalized_to_box(norm_box, w, h)
+                cv2.rectangle(img, (x1, y1), (x2, y2), (0, 255, 0), 2)
+                cv2.putText(
+                    img,
+                    corner_name,
+                    (x1, y1 - 10),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.5,
+                    (0, 255, 0),
+                    1,
+                )
+            parent_folder = Path(entry['path']).parents[0].name
+            base_name = f"{file_name_prefix}{parent_folder}_{Path(entry['path']).stem}_corner_cache.png"
+            corner_path = os.path.join(generated_metadata_path, "corners")
+            make_dirs(corner_path)
+            cv2.imwrite(f"{corner_path}/{base_name}", img)
+
+
 def generate_dataset(
     card_paths: list[list[str]],
     backgrounds: list[MatLike],
@@ -1028,10 +1046,11 @@ def generate_dataset(
     make_dirs(generated_dataset_path)
     make_dirs(generated_metadata_path)
 
-    # precompute corner bboxes once per source image; then reuse via transforms.
+    # precompute corner bboxes once per source image; then reuse via transforms
     source_corner_cache = build_source_corner_cache(card_paths, corner_mode=corner_mode)
+    save_corner_cache_visualization(source_corner_cache, file_name_prefix=file_name_prefix)
 
-    # if strict filters are too tight, some classes can become empty after cache build.
+    # if strict filters are too tight, some classes can become empty after cache build
     if any(len(items) == 0 for items in source_corner_cache):
         raise ValueError(
             "At least one class has no usable cached corner boxes after preprocessing."

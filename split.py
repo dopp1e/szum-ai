@@ -10,11 +10,11 @@ from generation import string_to_image_data, card_names
 split_seed = "SZUM-SPLIT-SEED"
 
 # from: https://www.geeksforgeeks.org/python/copy-files-and-rename-in-python/
-def copy_file(src_path, dest_path):
+def copy_file(src_path: str, dest_path: str):
 	# Copy the file
 	shutil.copy(src_path, dest_path)
 
-def split_dataset(images, labels, seed_offset: str, split_ratios=(0.7, 0.2, 0.1)):
+def split_dataset(images: list[str], labels: list[str], seed_offset: str, split_ratios=(0.7, 0.2, 0.1)):
     # shuffle the dataset using the split seed
     combined = list(zip(images, labels))
     random.Random(split_seed + seed_offset).shuffle(combined)
@@ -34,7 +34,7 @@ def split_dataset(images, labels, seed_offset: str, split_ratios=(0.7, 0.2, 0.1)
 
     return (train_images, train_labels), (valid_images, valid_labels), (test_images, test_labels)
 
-def save_split(split: tuple[list[str], list[str]], split_name, output_dir):
+def save_split(split: tuple[list[str], list[str]], split_name: str, output_dir: str):
     images, labels = split
     split_dir = os.path.join(output_dir, split_name)
     os.makedirs(os.path.join(split_dir, "images"), exist_ok=True)
@@ -46,7 +46,7 @@ def save_split(split: tuple[list[str], list[str]], split_name, output_dir):
         copy_file(img_path, os.path.join(split_dir, "images"))
         copy_file(label_path, os.path.join(split_dir, "labels"))
 
-def describe_split(split: tuple[list[str], list[str]], output_dir):
+def describe_split(split: tuple[list[str], list[str]], output_dir: str):
     _, labels = split
     card_id_counts = {}
     chosen_image_counts = {}
@@ -155,7 +155,7 @@ def describe_split(split: tuple[list[str], list[str]], output_dir):
         plt.close()
 
 
-def make_splits(og_images, og_labels, gen_images, gen_labels):
+def make_splits(og_images: list[str], og_labels: list[str], gen_images: list[str], gen_labels: list[str]):
     # 1. og dataset
     og_train, og_valid, og_test = split_dataset(og_images, og_labels, seed_offset="OG")
 
@@ -217,8 +217,8 @@ def main():
     # collect the "og" (andy8744) dataset
     og_dir = "andy8744"
     folders = [ f"{og_dir}/test", f"{og_dir}/train", f"{og_dir}/valid" ]
-    og_images = []
-    og_labels = []
+    og_images: list[str] = []
+    og_labels: list[str] = []
     for folder in folders:
         for filename in os.listdir(folder + "/images"):
             og_images.append(folder + "/images/" + filename)
@@ -226,8 +226,8 @@ def main():
 
     print(len(og_images), len(og_labels))
 
-    gen_images = []
-    gen_labels = []
+    gen_images: list[str] = []
+    gen_labels: list[str] = []
     for filename in os.listdir("img/dataset"):
         if filename.startswith("run_") and filename.endswith(".png"):
             gen_images.append("img/dataset/" + filename)
